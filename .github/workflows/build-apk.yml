@@ -1,0 +1,111 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      agy_version:
+        description: "Paksa versi upstream tertentu (kosong = terbaru dari manifest)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Upload APK ke GitHub Releases"
+        type: boolean
+        default: true
+  push:
+    branches: [main, master]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # Akun & repo GitHub terdeteksi otomatis dari konteks workflow — tidak ada yang di-hardcode.
+      - name: Deteksi akun GitHub
+        run: |
+          echo "GITHUB_REPOSITORY=${GITHUB_REPOSITORY}" >> "$GITHUB_ENV"
+          {
+            echo "### Build APK"
+            echo "- Akun/Org: \`${GITHUB_REPOSITORY_OWNER}\`"
+            echo "- Repo: \`${GITHUB_REPOSITORY}\`"
+            echo "- Dijalankan oleh: \`${GITHUB_ACTOR}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ambil & patch engine agy (VA39)
+        env:
+          AGY_VERSION_OVERRIDE: ${{ inputs.agy_version }}
+        run: ./tools/fetch_engine.sh
+
+      - name: Siapkan glibc arm64 + CA bundle
+        run: ./tools/fetch_glibc.sh
+
+      - name: Siapkan keystore
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          mkdir -p work
+          KS="$PWD/work/release.jks"
+          PASS="${KS_PASS:-agyandroid}"
+          ALIAS="${KS_ALIAS:-agy}"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$KS"
+          else
+            echo "::warning::Secret KEYSTORE_BASE64 tidak ada — memakai keystore sementara. Tanda tangan APK akan berbeda tiap build (update tidak bisa menimpa versi lama)."
+            keytool -genkeypair -v -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AgyAndroid"
+          fi
+          {
+            echo "KEYSTORE_PATH=$KS"
+            echo "KEYSTORE_PASSWORD=$PASS"
+            echo "KEY_ALIAS=$ALIAS"
+            echo "KEY_PASSWORD=$PASS"
+          } >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build release APK
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Rename APK
+        id: apk
+        run: |
+          OUT="AgyAndroid-v${AGY_VERSION}-b${GITHUB_RUN_NUMBER}-arm64.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$OUT"
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.file }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+
+      - name: Publish ke GitHub Releases
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.apk.outputs.file }}
+        run: |
+          TAG="v${AGY_VERSION}-b${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" "$FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Antigravity Android $TAG" \
+            --notes "APK arm64 (sideload). Engine upstream v${AGY_VERSION}. Install, lalu masukkan Gemini API key di layar pertama."

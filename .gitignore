@@ -1,0 +1,10 @@
+build/
+.gradle/
+local.properties
+*.jks
+*.keystore
+app/src/main/assets/agy.va39
+app/src/main/assets/glibc.zip
+app/src/main/assets/cacert.pem
+app/src/main/assets/engine.version
+work/
