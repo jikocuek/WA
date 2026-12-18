@@ -48,10 +48,10 @@ jobs:
       - name: Ambil & patch engine agy (VA39)
         env:
           AGY_VERSION_OVERRIDE: ${{ inputs.agy_version }}
-        run: ./tools/fetch_engine.sh
+        run: bash tools/fetch_engine.sh
 
       - name: Siapkan glibc arm64 + CA bundle
-        run: ./tools/fetch_glibc.sh
+        run: bash tools/fetch_glibc.sh
 
       - name: Siapkan keystore
         env:
