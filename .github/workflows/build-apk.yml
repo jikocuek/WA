@@ -92,10 +92,22 @@ jobs:
           echo "file=$OUT" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT"
 
+      - name: Cek integritas APK
+        env:
+          FILE: ${{ steps.apk.outputs.file }}
+        run: |
+          unzip -tq "$FILE"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --verbose "$FILE" | head -5
+          sha256sum "$FILE" | tee "$FILE.sha256"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.apk.outputs.file }}
-          path: ${{ steps.apk.outputs.file }}
+          name: AgyAndroid-apk
+          path: |
+            ${{ steps.apk.outputs.file }}
+            ${{ steps.apk.outputs.file }}.sha256
+          compression-level: 0
           if-no-files-found: error
 
       - name: Publish ke GitHub Releases
@@ -105,7 +117,7 @@ jobs:
           FILE: ${{ steps.apk.outputs.file }}
         run: |
           TAG="v${AGY_VERSION}-b${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "$FILE" \
+          gh release create "$TAG" "$FILE" "$FILE.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Antigravity Android $TAG" \
             --notes "APK arm64 (sideload). Engine upstream v${AGY_VERSION}. Install, lalu masukkan Gemini API key di layar pertama."
